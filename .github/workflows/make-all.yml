@@ -1,0 +1,42 @@
+name: make-all
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    name: clang-${{ matrix.clang }} ${{ matrix.variant }} ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        clang: ['14', '20']
+        variant: [before, after]
+        mode: [untraced, traced]
+        exclude:
+          - clang: '14'
+            mode: traced
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.variant == 'before' && 'rathena/rathena' || 'LalitMaganti/rathena' }}
+          ref: ${{ matrix.variant == 'before' && 'bdfd77d6fb671a514b8212f4ab763d3fe7df09ac' || 'tool-constants-noinline' }}
+          persist-credentials: false
+      - run: git log -2 --format='%h %s'; lscpu | grep 'Model name'
+      - uses: egor-tensin/setup-clang@v1
+        with:
+          version: ${{ matrix.clang }}
+          platform: x64
+      - name: Command - configure
+        run: ./configure CC=clang-${{ matrix.clang }} CXX=clang++-${{ matrix.clang }} --enable-buildbot=yes
+      - name: Command - make clean
+        run: make clean
+      - name: Command - make all (timed)
+        if: matrix.mode == 'untraced'
+        run: |
+          s=$(date +%s); make all; e=$(date +%s)
+          echo "MAKE_ALL_SECONDS clang-${{ matrix.clang }} ${{ matrix.variant }} $((e-s))" | tee -a $GITHUB_STEP_SUMMARY
+      - uses: LalitMaganti/buildprof@v0.3.0
+        if: matrix.mode == 'traced'
+        with:
+          artifact-name: rathena-clang${{ matrix.clang }}-${{ matrix.variant }}
+          command: make all
