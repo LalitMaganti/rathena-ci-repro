@@ -1,0 +1,37 @@
+name: repro
+on: workflow_dispatch
+jobs:
+  tools:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        clang: ['14', '20']
+        variant: [base, noinline]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: rathena/rathena
+          ref: bdfd77d6fb671a514b8212f4ab763d3fe7df09ac
+      - uses: egor-tensin/setup-clang@v1
+        with:
+          version: ${{ matrix.clang }}
+          platform: x64
+      - run: ./configure CC=clang-${{ matrix.clang }} CXX=clang++-${{ matrix.clang }} --enable-buildbot=yes
+      - if: matrix.variant == 'noinline'
+        run: |
+          sed -i 's/^void script_set_constant_(/__attribute__((noinline)) void script_set_constant_(/' src/tool/yaml.hpp src/tool/yaml2sql.cpp
+          git diff --stat
+      - name: compile tools
+        working-directory: src/tool
+        run: |
+          lscpu | grep 'Model name'
+          F="-g -O2 -std=c++17 -I../common/ -I../ -I../../3rdparty/libconfig -I../../3rdparty/rapidyaml/src -I../../3rdparty/rapidyaml/ext/c4core/src -I../../3rdparty/yaml-cpp/include -I../common -DHAS_TLS -fno-strict-aliasing -DHAVE_GETADDRINFO -DHAVE_SETRLIMIT -DHAVE_STRNLEN -DBUILDBOT -I/usr/include -DHAVE_MONOTONIC_CLOCK -c"
+          for f in yamlupgrade yaml2sql csv2yaml; do
+            /usr/bin/time -f "RESULT clang-${{ matrix.clang }} ${{ matrix.variant }} $f %e s %M KB" clang++-${{ matrix.clang }} $F -o /tmp/$f.o $f.cpp
+          done
+      - name: time report (yamlupgrade)
+        working-directory: src/tool
+        run: |
+          F="-g -O2 -std=c++17 -I../common/ -I../ -I../../3rdparty/libconfig -I../../3rdparty/rapidyaml/src -I../../3rdparty/rapidyaml/ext/c4core/src -I../../3rdparty/yaml-cpp/include -I../common -DHAS_TLS -fno-strict-aliasing -DHAVE_GETADDRINFO -DHAVE_SETRLIMIT -DHAVE_STRNLEN -DBUILDBOT -I/usr/include -DHAVE_MONOTONIC_CLOCK -c"
+          clang++-${{ matrix.clang }} $F -ftime-report -o /tmp/y.o yamlupgrade.cpp 2>&1 | grep -A25 -E 'Pass execution timing report|Clang front-end time report' | head -80
